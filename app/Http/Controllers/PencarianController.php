@@ -23,6 +23,9 @@ class PencarianController extends Controller
             return response()->json(['found' => false]);
         }
 
+        $ket    = $barang->keterangan ?? [];
+        $isBuku = $barang->kategori?->kode_kategori === 'BKU';
+
         return response()->json([
             'found' => true,
             'barang' => [
@@ -32,6 +35,10 @@ class PencarianController extends Controller
                 'satuan' => $barang->satuan,
                 'stok' => $barang->stok,
                 'gambar' => $barang->gambar ? asset('storage/' . $barang->gambar) : null,
+                'is_buku' => $isBuku,
+                'isbn' => $isBuku ? ($ket['isbn'] ?? null) : null,
+                'jumlah_halaman' => $isBuku ? ($ket['jumlah_halaman'] ?? null) : null,
+                'kategori_asli' => $isBuku ? ($ket['kategori_asli'] ?? null) : null,
             ],
         ]);
     }
@@ -41,6 +48,50 @@ class PencarianController extends Controller
         return view('pencarian.input', [
             'kategoris' => Kategori::orderBy('nama')->get(),
             'raks' => \App\Models\Rak::orderBy('kode_rak')->get(),
+        ]);
+    }
+
+    /**
+     * Metadata buku dari OpenLibrary untuk barcode ISBN (978/979… atau ISBN-10).
+     * Hasil dinormalisasi; tidak ketemu → found=false supaya klien mengosongkan field.
+     */
+    public function lookupIsbn(Request $request)
+    {
+        $isbn = preg_replace('/[^0-9Xx]/', '', (string) $request->input('isbn'));
+
+        if (!preg_match('/^(97[89]\d{10}|\d{9}[\dXx])$/', $isbn)) {
+            return response()->json(['found' => false]);
+        }
+
+        $doc = \Illuminate\Support\Facades\Cache::remember("openlibrary:isbn:{$isbn}", now()->addDay(), function () use ($isbn) {
+            try {
+                $res = \Illuminate\Support\Facades\Http::timeout(6)->acceptJson()
+                    ->withHeaders(['User-Agent' => config('app.name') . ' gudang'])
+                    ->get('https://openlibrary.org/search.json', [
+                        'isbn' => $isbn,
+                        'fields' => 'title,author_name,number_of_pages_median,subject',
+                        'limit' => 1,
+                    ]);
+
+                return $res->successful() ? ($res->json('docs.0') ?: []) : [];
+            } catch (\Throwable) {
+                return [];
+            }
+        });
+
+        if (!$doc) {
+            return response()->json(['found' => false]);
+        }
+
+        $join = fn (?array $v, int $n) => $v ? implode(', ', array_slice($v, 0, $n)) : null;
+
+        return response()->json([
+            'found' => true,
+            'isbn' => $isbn,
+            'judul' => $doc['title'] ?? null,
+            'jumlah_halaman' => $doc['number_of_pages_median'] ?? null,
+            'penulis' => $join($doc['author_name'] ?? null, 3),
+            'kategori' => $join($doc['subject'] ?? null, 3),
         ]);
     }
 
@@ -79,6 +130,9 @@ class PencarianController extends Controller
             'nama' => 'required|string|max:255',
             'gambar' => 'nullable|image|max:2048',
             'jumlah' => 'required|integer|min:1',
+            'isbn' => 'nullable|string|max:30',
+            'jumlah_halaman' => 'nullable|integer|min:1|max:99999',
+            'kategori_asli' => 'nullable|string|max:100',
         ]);
 
         if ($request->hasFile('gambar')) {
@@ -86,6 +140,13 @@ class PencarianController extends Controller
         }
 
         $kat = Kategori::find($data['kategori_id']);
+        // detail buku hanya untuk kategori Buku; selain itu keterangan dikosongkan
+        $ket = $kat?->kode_kategori === 'BKU' ? array_filter([
+            'isbn' => trim((string) $request->isbn),
+            'kategori_asli' => trim((string) $request->kategori_asli),
+            'jumlah_halaman' => $request->filled('jumlah_halaman') ? (int) $request->jumlah_halaman : null,
+        ], fn ($v) => $v !== '' && $v !== null) : [];
+
         $barang = Barang::create([
             'kategori_id' => $data['kategori_id'],
             'rak_id' => $data['rak_id'],
@@ -94,6 +155,7 @@ class PencarianController extends Controller
             'gambar' => $data['gambar'] ?? null,
             'satuan' => 'pcs',
             'stok' => 0,
+            'keterangan' => $ket ?: null,
             'stok_minimum' => Barang::stokMinimumForKategori($kat?->kode_kategori),
         ]);
 

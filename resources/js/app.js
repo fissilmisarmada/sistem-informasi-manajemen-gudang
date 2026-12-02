@@ -122,3 +122,88 @@ function initNotifikasiWebPush() {
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initNotifikasiWebPush);
 else initNotifikasiWebPush();
+
+// Pusat notifikasi in-app: lonceng + panel daftar, tandai dibaca.
+function initNotifikasiInApp() {
+    const root = document.getElementById('notif');
+    if (!root) return;
+    const btn = document.getElementById('notif-btn');
+    const panel = document.getElementById('notif-panel');
+    const list = document.getElementById('notif-list');
+    const empty = document.getElementById('notif-empty');
+    const badge = document.getElementById('notif-badge');
+    const readall = document.getElementById('notif-readall');
+    const base = root.dataset.url;
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+    const post = (url) => fetch(url, { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
+
+    const render = (data) => {
+        badge.hidden = !data.belum_dibaca;
+        badge.textContent = data.belum_dibaca > 9 ? '9+' : String(data.belum_dibaca);
+        list.replaceChildren();
+        for (const it of data.items) {
+            const li = document.createElement('li');
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.className = 'notif__item' + (it.dibaca ? '' : ' notif__item--baru');
+            const row = document.createElement('span');
+            row.className = 'notif__row';
+            if (it.status && it.label) {
+                const chip = document.createElement('span');
+                chip.className = `notif__status notif__status--${it.status}`;
+                chip.textContent = it.label;
+                row.append(chip);
+            }
+            const judul = document.createElement('span');
+            judul.className = 'notif__judul';
+            judul.textContent = it.judul;
+            row.append(judul);
+            const isi = document.createElement('span');
+            isi.className = 'notif__isi';
+            isi.textContent = it.isi;
+            const waktu = document.createElement('span');
+            waktu.className = 'notif__waktu';
+            waktu.textContent = it.waktu;
+            item.append(row, isi);
+            const metaParts = [it.kategori, it.kode_barang].filter(Boolean);
+            if (metaParts.length) {
+                const meta = document.createElement('span');
+                meta.className = 'notif__meta';
+                meta.textContent = metaParts.join(' · ');
+                item.append(meta);
+            }
+            item.append(waktu);
+            item.addEventListener('click', async () => {
+                await post(`${base}/${encodeURIComponent(it.id)}/baca`).catch(() => {});
+                if (it.url) location.href = it.url; else load();
+            });
+            li.append(item);
+            list.append(li);
+        }
+        empty.hidden = data.items.length > 0;
+    };
+
+    const load = () => fetch(base, { headers: { 'Accept': 'application/json' } })
+        .then((r) => r.ok ? r.json() : null)
+        .then((d) => d && render(d))
+        .catch(() => {});
+
+    const close = () => { btn.setAttribute('aria-expanded', 'false'); panel.hidden = true; };
+    btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (panel.hidden) { btn.setAttribute('aria-expanded', 'true'); panel.hidden = false; load(); }
+        else close();
+    });
+    document.addEventListener('click', (e) => { if (!root.contains(e.target)) close(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+
+    readall.addEventListener('click', async () => {
+        await post(root.dataset.bacaSemua).catch(() => {});
+        load();
+    });
+
+    load();
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initNotifikasiInApp);
+else initNotifikasiInApp();

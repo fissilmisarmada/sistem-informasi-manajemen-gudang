@@ -72,6 +72,11 @@ class AuthController extends Controller
             return back()->with('status', 'Tautan reset password telah dikirim ke email Anda.');
         }
 
+        // Broker menolak kirim ulang dalam 60 detik; jangan dilaporkan sebagai "tidak terdaftar".
+        if ($status === Password::RESET_THROTTLED) {
+            return back()->withErrors(['email' => 'Tautan baru saja dikirim. Tunggu sekitar 1 menit sebelum meminta lagi.']);
+        }
+
         return back()->withErrors(['email' => 'Email tersebut tidak terdaftar.']);
     }
 

@@ -100,6 +100,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:admin,staff')->group(function () {
         Route::get('/input-barang', [PencarianController::class, 'input'])->name('pencarian.input');
         Route::get('/input-barang/lookup', [PencarianController::class, 'lookupInput'])->name('pencarian.input.lookup');
+        Route::get('/input-barang/isbn', [PencarianController::class, 'lookupIsbn'])->name('pencarian.input.isbn');
         Route::post('/input-barang/proses', [PencarianController::class, 'prosesInput'])->name('pencarian.input.proses');
         Route::post('/input-barang/manual', [PencarianController::class, 'simpanInputManual'])->name('pencarian.input.manual');
     });
@@ -142,6 +143,9 @@ Route::middleware('auth')->group(function () {
     Route::middleware('role:admin,pimpinan')->group(function () {
         Route::post('/notifikasi/subscribe', [NotifikasiController::class, 'subscribe'])->name('notifikasi.subscribe');
         Route::delete('/notifikasi/unsubscribe', [NotifikasiController::class, 'unsubscribe'])->name('notifikasi.unsubscribe');
+        Route::get('/notifikasi', [NotifikasiController::class, 'index'])->name('notifikasi.index');
+        Route::post('/notifikasi/baca-semua', [NotifikasiController::class, 'bacaSemua'])->name('notifikasi.bacaSemua');
+        Route::post('/notifikasi/{id}/baca', [NotifikasiController::class, 'baca'])->name('notifikasi.baca');
     });
 
     // Mutasi barang (masuk/keluar)

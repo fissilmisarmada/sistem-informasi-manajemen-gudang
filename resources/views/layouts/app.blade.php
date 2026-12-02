@@ -44,6 +44,22 @@
                     </div>
                 </div>
                 <div class="site-header__actions">
+                    @if(in_array(auth()->user()->role, ['admin', 'pimpinan'], true))
+                        <div class="notif" id="notif" data-url="{{ route('notifikasi.index') }}" data-baca-semua="{{ route('notifikasi.bacaSemua') }}">
+                            <button type="button" class="notif__btn" id="notif-btn" aria-expanded="false" aria-haspopup="true" aria-controls="notif-panel" aria-label="Notifikasi">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
+                                <span class="notif__badge" id="notif-badge" hidden></span>
+                            </button>
+                            <div class="notif__panel" id="notif-panel" hidden>
+                                <div class="notif__head">
+                                    <strong>Notifikasi</strong>
+                                    <button type="button" class="notif__readall" id="notif-readall">Tandai semua dibaca</button>
+                                </div>
+                                <ul class="notif__list" id="notif-list"></ul>
+                                <p class="notif__empty" id="notif-empty" hidden>Belum ada notifikasi.</p>
+                            </div>
+                        </div>
+                    @endif
                     <span class="site-header__shift site-header__shift--stack"><span class="site-header__shift-text"><span id="wita-date">{{ \Carbon\Carbon::now('Asia/Makassar')->translatedFormat('d M Y') }}</span><span class="site-header__time"><time id="wita-clock" datetime="{{ \Carbon\Carbon::now('Asia/Makassar')->toIso8601String() }}">{{ \Carbon\Carbon::now('Asia/Makassar')->format('H:i') }}<span class="site-header__time-seconds">:{{ \Carbon\Carbon::now('Asia/Makassar')->format('s') }}</span></time></span></span></span>
                 </div>
             @else

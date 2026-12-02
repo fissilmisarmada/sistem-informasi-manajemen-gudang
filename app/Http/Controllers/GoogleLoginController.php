@@ -6,7 +6,6 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 use Throwable;
 
@@ -42,25 +41,19 @@ class GoogleLoginController extends Controller
             ]);
         }
 
-        // Cari user berdasarkan email
+        // Cari user berdasarkan email (akun harus sudah didaftarkan admin)
         $user = User::where('email', $googleUser->getEmail())->first();
 
-        if ($user) {
-            // Jika user sudah terdaftar dan belum memiliki google_id, tautkan google_id
-            if (empty($user->google_id)) {
-                $user->update([
-                    'google_id' => $googleUser->getId(),
-                ]);
-            }
-        } else {
-            // Jika user belum terdaftar, buat akun baru dengan data dari Google
-            $user = User::create([
-                'name' => $googleUser->getName() ?: ($googleUser->getNickname() ?: 'User Google'),
-                'email' => $googleUser->getEmail(),
+        if (! $user) {
+            return redirect()->route('login')->withErrors([
+                'email' => 'Akun Google Anda belum terdaftar di sistem. Anda tidak diberikan akses untuk masuk. Hubungi admin untuk didaftarkan.',
+            ]);
+        }
+
+        // Jika user sudah terdaftar dan belum memiliki google_id, tautkan google_id
+        if (empty($user->google_id)) {
+            $user->update([
                 'google_id' => $googleUser->getId(),
-                'password' => Str::random(32),
-                'role' => 'staff',
-                'email_verified_at' => now(),
             ]);
         }
 

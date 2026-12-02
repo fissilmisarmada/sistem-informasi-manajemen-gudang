@@ -182,7 +182,11 @@ Prasyarat: `ngrok` ada di PATH dan authtoken sudah terdaftar (`ngrok config add-
 
    URL `https://*.ngrok-free.app` yang muncul dipakai untuk membuka aplikasi di HP. Panel inspeksi request ada di `http://127.0.0.1:4040`.
 
+   Cara cepat: double-click `mobile.bat` di root proyek. Script menyalakan `php artisan serve` + ngrok, menyamakan `APP_URL`, dan menampilkan URL HP. Pakai `mobile.bat build` kalau CSS/JS baru diubah. Isi `set DOMAIN=` di dalamnya dengan static domain ngrok (dashboard.ngrok.com/domains) supaya URL dan redirect URI Google tidak berubah tiap run.
+
 3. Catatan saat memakai domain ngrok:
+
+   - Login Google lewat tunnel: tambahkan `https://<domain>/auth/google/callback` di Authorized redirect URIs Google Console. Dengan static domain, cukup sekali.
 
    - Halaman peringatan ngrok (paket gratis) muncul sekali di browser. Untuk request `fetch()` yang mengharapkan JSON, kirim header `ngrok-skip-browser-warning: true`.
    - Notifikasi push memakai `APP_URL`, bukan host request. Saat menguji push lewat tunnel, set `APP_URL=https://<domain>.ngrok-free.app` di `.env`, jalankan `php artisan config:clear`, lalu restart queue worker.
@@ -293,6 +297,7 @@ tests/, tests-e2e/    # PHPUnit dan Playwright
 - **Notifikasi tanpa Firebase (keputusan sengaja)**: sistem sengaja memakai Web Push + VAPID dengan MySQL sebagai satu-satunya sumber kebenaran. Menambahkan Firebase/Firestore akan membuat dua tempat data stok — risiko selisih stok justru bertentangan dengan prinsip akurasi sistem ini. Firebase baru masuk akal kalau nanti ada app native terpisah.
 - **Kunci VAPID jangan dirotasi** kecuali darurat, dan ikuti `VAPID_SUBJECT` yang valid untuk Safari/iOS.
 - Push tidak lewat queue = tidak terkirim. Pastikan queue worker hidup di server (`php artisan queue:work` atau supervisor).
+- **Data dev berharga**: backup harian via `backup-db.bat` (dump ke `D:\backup\gudang`, retensi 14 hari, task "Backup DB Gudang" jam 23:00). `migrate:fresh`/`db:wipe` diblokir guard di `AppServiceProvider` — jalankan hanya dengan `ALLOW_DB_WIPE=1` setelah backup. Test/E2E tetap aman (SQLite).
 - Dokumen acuan: `PRODUCT.md` (pengguna, prinsip, batasan), `DESIGN.md` (sistem visual), dan `AGENTS.md` (panduan perintah dan konvensi).
 
 ## Lisensi

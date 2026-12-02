@@ -25,7 +25,7 @@ class WebPushTest extends TestCase
 
     private function buatBarang(int $stok, int $stokMinimum): Barang
     {
-        $kategori = Kategori::create(['kode_kategori' => 'TST', 'nama' => 'Test']);
+        $kategori = Kategori::firstOrCreate(['kode_kategori' => 'TST'], ['nama' => 'Test']);
 
         return Barang::create([
             'kode_barang' => 'BRG-'.uniqid(),
@@ -138,5 +138,128 @@ class WebPushTest extends TestCase
         ])->assertRedirect();
 
         Notification::assertNotSentTo($admin, OpnameSelisihWebPush::class);
+    }
+
+    public function test_notifikasi_inapp_tersimpan_tanpa_langganan_push(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $pimpinan = User::factory()->create(['role' => 'pimpinan']);
+        $staff = User::factory()->create(['role' => 'staff']);
+        $barang = $this->buatBarang(stok: 12, stokMinimum: 10);
+
+        $this->actingAs($staff)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'keluar', 'jumlah' => 3,
+        ])->assertRedirect();
+
+        $this->assertSame(1, $admin->notifications()->count());
+        $this->assertSame(1, $pimpinan->notifications()->count());
+        $this->assertSame(0, $staff->notifications()->count());
+
+        $data = $admin->notifications()->first()->data;
+        $this->assertStringContainsString('Stok menipis', $data['title']);
+        // Keadaan barang & stok ikut tersimpan untuk pusat notifikasi
+        $this->assertSame('menipis', $data['status']);
+        $this->assertSame('Menipis', $data['label']);
+        $this->assertSame(9, $data['stok']);
+        $this->assertSame(10, $data['stok_minimum']);
+        $this->assertSame('pcs', $data['satuan']);
+        $this->assertSame('Test', $data['kategori']);
+        $this->assertSame($barang->kode_barang, $data['kode_barang']);
+    }
+
+    public function test_stok_habis_diberi_label_habis(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $barang = $this->buatBarang(stok: 3, stokMinimum: 1);
+
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'keluar', 'jumlah' => 3, // 3 → 0
+        ])->assertRedirect();
+
+        $data = $admin->notifications()->first()->data;
+        $this->assertSame('Stok habis: Bolt M8', $data['title']);
+        $this->assertSame('habis', $data['status']);
+        $this->assertSame('Habis', $data['label']);
+        $this->assertSame(0, $data['stok']);
+        $this->assertStringContainsString('Stok 0 pcs', $data['body']);
+    }
+
+    public function test_opname_selisih_inapp_hanya_admin(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $pimpinan = User::factory()->create(['role' => 'pimpinan']);
+        $barang = $this->buatBarang(stok: 10, stokMinimum: 0);
+
+        $this->actingAs($admin)->post(route('stock-opname-barang.store', $barang->id), [
+            'jumlah_fisik' => 7,
+        ])->assertRedirect();
+
+        $this->assertSame(1, $admin->notifications()->count());
+        $this->assertSame(0, $pimpinan->notifications()->count());
+
+        $data = $admin->notifications()->first()->data;
+        $this->assertSame('selisih', $data['status']);
+        $this->assertSame('Selisih', $data['label']);
+        $this->assertSame(10, $data['stok']);
+        $this->assertSame(3, $data['selisih']);
+        $this->assertStringContainsString('stok sistem 10 pcs', $data['body']);
+    }
+
+    public function test_index_dan_tandai_dibaca(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $barang = $this->buatBarang(stok: 12, stokMinimum: 10);
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'keluar', 'jumlah' => 3,
+        ])->assertRedirect();
+
+        $res = $this->actingAs($admin)->getJson(route('notifikasi.index'))
+            ->assertOk()
+            ->assertJsonPath('belum_dibaca', 1)
+            ->assertJsonPath('items.0.judul', 'Stok menipis: Bolt M8')
+            ->assertJsonPath('items.0.status', 'menipis')
+            ->assertJsonPath('items.0.label', 'Menipis')
+            ->assertJsonPath('items.0.stok', 9)
+            ->assertJsonPath('items.0.stok_minimum', 10)
+            ->assertJsonPath('items.0.satuan', 'pcs')
+            ->assertJsonPath('items.0.kategori', 'Test')
+            ->assertJsonPath('items.0.kode_barang', $barang->kode_barang);
+
+        $this->actingAs($admin)->postJson(route('notifikasi.baca', $res->json('items.0.id')))
+            ->assertOk()
+            ->assertJsonPath('belum_dibaca', 0);
+
+        $this->assertNotNull($admin->notifications()->first()->read_at);
+
+        // notifikasi baru (barang lain agar tidak kena dedup 24 jam) lalu tandai semua
+        $lain = $this->buatBarang(stok: 3, stokMinimum: 1);
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $lain->id, 'jenis' => 'keluar', 'jumlah' => 3,
+        ])->assertRedirect();
+        $this->assertSame(1, $admin->unreadNotifications()->count());
+
+        $this->actingAs($admin)->postJson(route('notifikasi.bacaSemua'))
+            ->assertOk()
+            ->assertJsonPath('belum_dibaca', 0);
+        $this->assertSame(0, $admin->unreadNotifications()->count());
+    }
+
+    public function test_staff_dilarang_akses_notifikasi_inapp(): void
+    {
+        $staff = User::factory()->create(['role' => 'staff']);
+
+        $this->actingAs($staff)->getJson(route('notifikasi.index'))->assertForbidden();
+        $this->actingAs($staff)->postJson(route('notifikasi.bacaSemua'))->assertForbidden();
+    }
+
+    public function test_lonceng_tampil_untuk_admin_dan_pimpinan_saja(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $pimpinan = User::factory()->create(['role' => 'pimpinan']);
+        $staff = User::factory()->create(['role' => 'staff']);
+
+        $this->actingAs($admin)->get(route('dashboard.admin'))->assertOk()->assertSee('notif-btn', false);
+        $this->actingAs($pimpinan)->get(route('dashboard.pimpinan'))->assertOk()->assertSee('notif-btn', false);
+        $this->actingAs($staff)->get(route('dashboard.staff'))->assertOk()->assertDontSee('notif-btn', false);
     }
 }

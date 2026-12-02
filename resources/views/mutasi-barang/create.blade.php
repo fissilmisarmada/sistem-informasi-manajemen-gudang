@@ -73,6 +73,7 @@
                         data-stok="{{ $b->stok }}"
                         data-satuan="{{ $b->satuan }}"
                         data-nama="{{ $b->nama }}"
+                        data-kode="{{ $b->kode_barang }}"
                         {{ old('barang_id', request('barang_id')) == $b->id ? 'selected' : '' }}>
                         {{ $b->nama }} ({{ $b->kategori->nama }})
                     </option>
@@ -121,6 +122,7 @@
 </div>
 </div>
 
+@include('mutasi-barang._voice-assets')
 <script>
 function updateStokInfo() {
     const sel = document.getElementById('barang-select');
@@ -148,61 +150,39 @@ document.addEventListener('DOMContentLoaded', updateStokInfo);
     const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
     const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent);
     const hasMediaRecorder=!!window.MediaRecorder && !!navigator.mediaDevices?.getUserMedia;
-    const angka={satu:1,dua:2,tiga:3,empat:4,lima:5,enam:6,tujuh:7,delapan:8,sembilan:9,sepuluh:10,sebelas:11,'dua belas':12,'tiga belas':13,'empat belas':14,'lima belas':15,'enam belas':16,'tujuh belas':17,'delapan belas':18,'sembilan belas':19,'dua puluh':20,'tiga puluh':30,'empat puluh':40,'lima puluh':50,seratus:100,seribu:1000};
-    function wordsToNum(s){ s=s.toLowerCase().trim(); if(/^\d+$/.test(s)) return parseInt(s,10); let t=s.replace(/-/g,' '); if(angka[t]!=null) return angka[t]; const m=t.match(/^(dua puluh|tiga puluh|empat puluh|lima puluh)\s*(satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan)?$/); if(m) return (angka[m[1]]||0)+(angka[m[2]]||0); return null; }
-    function norm(s){ return s.toLowerCase().replace(/[^a-z0-9\s]/g,' ').replace(/\s+/g,' ').trim(); }
-    function parseMutasi(text){
-        let raw=text.toLowerCase().replace(/\s+/g,' ').trim();
-        const rawNorm=raw.replace(/\bke\s+luar\b/g,'keluar');
-        let jenis=null, lastMasuk=-1, lastKeluar=-1;
-        const reMasuk=/\b(masuk|tambah|nambah|ditambah|stok masuk)\b/g, reKeluar=/\b(keluar|keluarin|ambil|diambil|pakai|dipakai|kurang|dikurang)\b/g;
-        let m; while((m=reMasuk.exec(rawNorm))!==null) lastMasuk=m.index;
-        while((m=reKeluar.exec(rawNorm))!==null) lastKeluar=m.index;
-        if(lastMasuk>=0 || lastKeluar>=0) jenis = lastKeluar>lastMasuk ? 'keluar' : 'masuk';
-        const numMatch=raw.match(/(\d+|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|dua belas|tiga belas|empat belas|lima belas|enam belas|tujuh belas|delapan belas|sembilan belas|dua puluh|tiga puluh|empat puluh|lima puluh|seratus|seribu)(?:\b|$)/);
-        const jumlah=numMatch ? (wordsToNum(numMatch[1]) ?? parseInt(numMatch[1],10)) : null;
-        let barangId=null, barangLabel=null, cand=[];
-        const kodeHit=raw.match(/\b([a-z]{2,4})\s*[- ]?\s*(\d{1,4})\b/i);
-        if(kodeHit){ const kode=(kodeHit[1]+'-'+kodeHit[2]).toUpperCase(); for(const o of sel.options){ if(o.value && o.textContent.toUpperCase().includes(kode)){ barangId=o.value; barangLabel=o.textContent.trim(); break; } } }
-        if(!barangId){
-            const rawTokens=norm(raw).split(' ').filter(Boolean);
-            let bestScore=0, best=null;
-            for(const o of sel.options){ if(!o.value) continue; const nm=(o.dataset.nama||o.textContent||'').toLowerCase(); const nmTokens=norm(nm).split(' ').filter(Boolean); if(!nmTokens.length) continue; let hit=0; for(const t of nmTokens){ if(rawTokens.includes(t)) hit++; } const score=hit/nmTokens.length; cand.push({o,score,label:o.textContent.trim()}); if(score>bestScore){ bestScore=score; best=o; } }
-            cand.sort((a,b)=>b.score-a.score); if(best && bestScore>=0.5){ barangId=best.value; barangLabel=best.textContent.trim(); }
-        }
-        const _cand=cand.slice(0,3).filter(c=>c.score>0);
-        return {jenis, jumlah, barangId, barangLabel, raw, _cand};
-    }
     function applyParsed(p, rawText){
         let applied=[];
         if(p.barangId){ sel.value=p.barangId; sel.dispatchEvent(new Event('change')); updateStokInfo(); applied.push('Barang: <strong>'+p.barangLabel+'</strong>'); }
         if(p.jenis){ setJenis(p.jenis); applied.push('Jenis: <strong>'+p.jenis+'</strong>'); }
         if(p.jumlah && p.jumlah>=1){ qty.value=p.jumlah; applied.push('Jumlah: <strong>'+p.jumlah+'</strong>'); }
         if(applied.length) pv.innerHTML=applied.join(' · ') + '<br><span style="color:var(--andon-muted)">"'+rawText+'"</span> — cek lalu Simpan.';
-        else { let sug=(p._cand||[]).map(c=>c.label).join(', '); pv.innerHTML='<span style="color:#991B1B">Tidak mengenali.</span> Coba: "masuk kertas HVS 10" atau "keluar pulpen sepuluh".' + (sug? '<br><span style="color:var(--andon-muted)">Mirip: '+sug+'</span>' : ''); }
+        else if(p.ambiguous && p.cand.length) pv.innerHTML='<span style="color:#991B1B">Belum yakin.</span> Mirip: '+p.cand.join(', ')+'<br><span style="color:var(--andon-muted)">Sebut lebih spesifik, mis. "kertas HVS A4".</span>';
+        else pv.innerHTML='<span style="color:#991B1B">Tidak mengenali.</span> Coba: "masuk kertas HVS 10" atau "keluar pulpen sepuluh".';
         if(pv.textContent) pv.scrollIntoView({behavior:'smooth',block:'nearest'});
     }
     function speak(text){ try{ const u=new SpeechSynthesisUtterance(text); u.lang='id-ID'; u.rate=1; speechSynthesis.speak(u);}catch(e){} }
     function showNs(html){ ns.innerHTML=html; ns.style.display='block'; }
     function hideNs(){ ns.style.display='none'; ns.textContent=''; }
+    function setBusy(msg){ tx.classList.add('is-busy'); tx.setAttribute('aria-busy','true'); tx.textContent=msg; }
+    function clearBusy(){ tx.classList.remove('is-busy'); tx.removeAttribute('aria-busy'); }
     if(!window.isSecureContext) showNs('Mic butuh HTTPS — ngrok sudah OK. Jika buka via http://IP, ganti ke https ngrok.');
     // state
     let listening=false, rec=null, mediaRecorder=null, chunks=[], streamRef=null, useWhisper=isIOS || !SR;
     // init SR if available and not forced whisper
     if(SR && !useWhisper){
         rec=new SR(); rec.lang='id-ID'; rec.interimResults=true; rec.continuous=false; rec.maxAlternatives=1;
-        rec.onstart=()=>{ listening=true; btn.classList.add('voice-btn--on'); btn.setAttribute('aria-label','Berhenti merekam'); tx.textContent='Mendengarkan...'; pv.textContent=''; hideNs(); };
-        rec.onend=()=>{ listening=false; btn.classList.remove('voice-btn--on'); btn.setAttribute('aria-label','Mulai rekam suara'); if(tx.textContent==='Mendengarkan...') tx.textContent='Tekan mic lalu ucapkan — contoh: "masuk ATK 001 sepuluh"'; };
+        rec.onstart=()=>{ clearBusy(); listening=true; btn.classList.add('voice-btn--on'); btn.setAttribute('aria-label','Berhenti merekam'); tx.textContent='Mendengarkan...'; pv.textContent=''; hideNs(); };
+        rec.onend=()=>{ clearBusy(); listening=false; btn.classList.remove('voice-btn--on'); btn.setAttribute('aria-label','Mulai rekam suara'); if(tx.textContent==='Mendengarkan...') tx.textContent='Tekan mic lalu ucapkan — contoh: "masuk ATK 001 sepuluh"'; };
         rec.onerror=(e)=>{
-            listening=false; btn.classList.remove('voice-btn--on');
+            clearBusy(); listening=false; btn.classList.remove('voice-btn--on');
             const code=e.error||'';
             const map={ 'not-allowed':'Izin mic ditolak — tap ikon gembok > Mikrofon > Izinkan lalu reload.', 'no-speech':'Tidak ada suara terdeteksi — coba lebih dekat/dekat mic.', 'audio-capture':'Mic dipakai app lain.', 'network':'Butuh internet untuk pengenalan suara.', 'aborted':'Rekaman dibatalkan.' };
             if(map[code]) showNs(map[code]); else if(code) showNs('Gagal mic: '+code);
         };
         rec.onresult=(e)=>{
-            let final='', interim=''; for(let i=e.resultIndex;i<e.results.length;i++){ const r=e.results[i]; if(r.isFinal) final+=r[0].transcript+' '; else interim+=r[0].transcript; }
+            clearBusy(); let final='', interim=''; for(let i=e.resultIndex;i<e.results.length;i++){ const r=e.results[i]; if(r.isFinal) final+=r[0].transcript+' '; else interim+=r[0].transcript; }
             const text=(final||interim).trim(); if(text) tx.textContent=text;
-            if(e.results[e.results.length-1].isFinal && final.trim()){ const p=parseMutasi(final.trim()); applyParsed(p, final.trim()); speak((p.jenis||'')+' '+(p.barangLabel||'')+' '+(p.jumlah||'')+' — cek lalu simpan.'); }
+            if(e.results[e.results.length-1].isFinal && final.trim()){ const p=VoiceParse.parse(final.trim(), sel); applyParsed(p, final.trim()); speak((p.jenis||'')+' '+(p.barangLabel||'')+' '+(p.jumlah||'')+' — cek lalu simpan.'); }
         };
     }
     // fallback: iPhone / no SR → Whisper
@@ -211,20 +191,20 @@ document.addEventListener('DOMContentLoaded', updateStokInfo);
         else if(isIOS || !SR){ tx.textContent='Tap mic → ucap "masuk kertas HVS 10" → lepas mic (iPhone via Whisper).'; }
     }
     async function startWhisper(){
-        try{ hideNs(); const s=await navigator.mediaDevices.getUserMedia({audio:true}); streamRef=s; chunks=[]; let mime='audio/webm'; if(!MediaRecorder.isTypeSupported(mime)) mime='audio/mp4'; mediaRecorder=new MediaRecorder(s, mime?{mimeType:mime}:undefined); mediaRecorder.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); }; mediaRecorder.onstop=async()=>{
-            listening=false; btn.classList.remove('voice-btn--on'); tx.textContent='Menerjemahkan...';
-            try{ const blob=new Blob(chunks, {type: mediaRecorder.mimeType||'audio/webm'}); const fd=new FormData(); fd.append('audio', blob, 'voice.webm'); const res=await fetch(transcribeUrl,{method:'POST',headers:{'X-CSRF-TOKEN':csrf,'Accept':'application/json'},body:fd}); const j=await res.json(); if(!res.ok) throw new Error(j.error||'Gagal transkripsi'); const text=(j.text||'').trim(); if(!text) throw new Error('Tidak terdengar — coba lagi lebih jelas.'); tx.textContent=text; const p=parseMutasi(text); applyParsed(p,text); speak((p.jenis||'')+' '+(p.barangLabel||'')+' '+(p.jumlah||'')+' — cek lalu simpan.'); }catch(err){ showNs(err.message||'Gagal transkripsi'); tx.textContent='Gagal — coba lagi'; } finally { if(streamRef){ streamRef.getTracks().forEach(t=>t.stop()); streamRef=null; } }
-        }; mediaRecorder.start(); listening=true; btn.classList.add('voice-btn--on'); tx.textContent='Mendengarkan... tap lagi untuk kirim'; pv.textContent=''; }catch(err){ showNs('Izin mic ditolak — izinkan Mikrofon di pengaturan browser.'); listening=false; btn.classList.remove('voice-btn--on'); }
+        try{ hideNs(); setBusy('Menyiapkan mic...'); const s=await navigator.mediaDevices.getUserMedia({audio:true}); streamRef=s; chunks=[]; let mime='audio/webm'; if(!MediaRecorder.isTypeSupported(mime)) mime='audio/mp4'; mediaRecorder=new MediaRecorder(s, mime?{mimeType:mime}:undefined); mediaRecorder.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); }; mediaRecorder.onstop=async()=>{
+            listening=false; btn.classList.remove('voice-btn--on'); setBusy('Menerjemahkan...'); btn.disabled=true;
+            try{ const blob=new Blob(chunks, {type: mediaRecorder.mimeType||'audio/webm'}); const fd=new FormData(); fd.append('audio', blob, 'voice.webm'); const res=await fetch(transcribeUrl,{method:'POST',headers:{'X-CSRF-TOKEN':csrf,'Accept':'application/json'},body:fd}); const j=await res.json(); if(!res.ok) throw new Error(j.error||'Gagal transkripsi'); const text=(j.text||'').trim(); if(!text) throw new Error('Tidak terdengar — coba lagi lebih jelas.'); clearBusy(); btn.disabled=false; tx.textContent=text; const p=VoiceParse.parse(text, sel); applyParsed(p,text); speak((p.jenis||'')+' '+(p.barangLabel||'')+' '+(p.jumlah||'')+' — cek lalu simpan.'); }catch(err){ clearBusy(); btn.disabled=false; showNs(err.message||'Gagal transkripsi'); tx.textContent='Gagal — coba lagi'; } finally { btn.disabled=false; if(streamRef){ streamRef.getTracks().forEach(t=>t.stop()); streamRef=null; } }
+        }; mediaRecorder.start(); clearBusy(); listening=true; btn.classList.add('voice-btn--on'); tx.textContent='Mendengarkan... tap lagi untuk kirim'; pv.textContent=''; }catch(err){ clearBusy(); btn.disabled=false; showNs('Izin mic ditolak — izinkan Mikrofon di pengaturan browser.'); listening=false; btn.classList.remove('voice-btn--on'); }
     }
     function stopWhisper(){ try{ if(mediaRecorder&&mediaRecorder.state==='recording') mediaRecorder.stop(); }catch(e){} }
     btn.addEventListener('click', ()=>{
         if(useWhisper){
             if(listening) stopWhisper(); else startWhisper(); return;
         }
-        if(rec){ if(listening){ try{ rec.stop(); }catch(e){} } else { try{ hideNs(); rec.start(); }catch(e){} } }
+        if(rec){ if(listening){ try{ rec.stop(); }catch(e){} } else { try{ hideNs(); setBusy('Menyiapkan mic...'); rec.start(); }catch(e){ clearBusy(); } } }
         else { if(hasMediaRecorder){ if(listening) stopWhisper(); else startWhisper(); } }
     });
-    speakBtn.addEventListener('click', ()=>{ const p=parseMutasi(tx.textContent||''); let t='Belum ada input suara.'; if(p.barangLabel||p.jenis||p.jumlah) t=(p.jenis? p.jenis+' ':'')+(p.barangLabel? p.barangLabel+' ':'')+(p.jumlah? String(p.jumlah):'')+', cek form lalu simpan.'; speak(t); });
+    speakBtn.addEventListener('click', ()=>{ const p=VoiceParse.parse(tx.textContent||'', sel); let t='Belum ada input suara.'; if(p.barangLabel||p.jenis||p.jumlah) t=(p.jenis? p.jenis+' ':'')+(p.barangLabel? p.barangLabel+' ':'')+(p.jumlah? String(p.jumlah):'')+', cek form lalu simpan.'; speak(t); });
 })();
 </script>
 @endsection

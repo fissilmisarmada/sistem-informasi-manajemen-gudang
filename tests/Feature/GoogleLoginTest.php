@@ -76,13 +76,11 @@ class GoogleLoginTest extends TestCase
         $response->assertRedirect(route('dashboard.staff'));
     }
 
-    public function test_handle_callback_creates_and_logs_in_new_user(): void
+    public function test_handle_callback_rejects_unregistered_user(): void
     {
         $socialiteUser = Mockery::mock(SocialiteUser::class);
         $socialiteUser->shouldReceive('getEmail')->andReturn('newuser@example.com');
         $socialiteUser->shouldReceive('getId')->andReturn('google-99999');
-        $socialiteUser->shouldReceive('getName')->andReturn('New Google User');
-        $socialiteUser->shouldReceive('getNickname')->andReturn(null);
 
         $provider = Mockery::mock('Laravel\Socialite\Contracts\Provider');
         $provider->shouldReceive('redirectUrl')->andReturnSelf();
@@ -96,13 +94,11 @@ class GoogleLoginTest extends TestCase
 
         $response = $this->get(route('auth.google.callback'));
 
-        $newUser = User::where('email', 'newuser@example.com')->first();
-        $this->assertNotNull($newUser);
-        $this->assertEquals('google-99999', $newUser->google_id);
-        $this->assertEquals('New Google User', $newUser->name);
-        $this->assertEquals('staff', $newUser->role);
-
-        $this->assertAuthenticatedAs($newUser);
-        $response->assertRedirect(route('dashboard.staff'));
+        $this->assertGuest();
+        $response->assertRedirect(route('login'));
+        $response->assertSessionHasErrors([
+            'email' => 'Akun Google Anda belum terdaftar di sistem. Anda tidak diberikan akses untuk masuk. Hubungi admin untuk didaftarkan.',
+        ]);
+        $this->assertDatabaseMissing('users', ['email' => 'newuser@example.com']);
     }
 }

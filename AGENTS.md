@@ -7,8 +7,8 @@
 
 ## Design System — Read DESIGN.md First
 - `DESIGN.md` is the source of truth for the "Andon Lantai Gudang" visual world. Do not invent colors/tokens outside it.
-- Core tokens live in `resources/css/app.css: :root --andon-*` (bg `#F6F1E8`, ink `#0F172A`, amber `#F7D60A`, line `#E2E8F0/CBD5E1`). Dashboard-specific styles in `resources/css/dashboard.css`. Shared tokens source is `.impeccable/design.json`.
-- Hard rules from DESIGN.md: amber only as marker (≤3px line / 6-8px dot / scan-line), no thick `border-left` as accent, shadows must have offset+blur, one Display per viewport.
+- Core tokens live in `resources/css/app.css: :root --andon-*` (bg silver `#BFC0C0`, ink charcoal `#2D3142`, marker coral `#EF8354` via token `--andon-amber`, line `#D4D5D5`/`#A7A9AA`). Dashboard-specific styles in `resources/css/dashboard.css`. Shared tokens source is `.impeccable/design.json`.
+- Hard rules from DESIGN.md: coral only as marker (≤3px line / 6-8px dot / scan-line), no thick `border-left` as accent, shadows must have offset+blur, blur only on floating surfaces, one Display per viewport.
 
 ## Commands
 - First-time setup: `composer setup` (install + `.env` + key + migrate + build).

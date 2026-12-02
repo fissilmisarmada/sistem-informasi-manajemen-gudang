@@ -45,6 +45,8 @@
     .known-item img { width: 52px; height: 52px; border-radius: 12px; object-fit: cover; background: #F1F5F9; border: 1px solid var(--andon-line); }
     .known-item strong { display: block; color: var(--andon-ink); font-size: 14px; font-weight: 800; margin-bottom: 2px; }
     .known-item span { color: var(--andon-muted); font-size: 12px; font-weight: 600; }
+    .book-fieldset { border: 1px solid #E8EAF0; border-radius: 14px; padding: 14px 14px 2px; margin: 0 0 16px; background: #FBFBFD; }
+    .book-fieldset legend { font-size: 11px; font-weight: 800; letter-spacing: .06em; color: var(--andon-muted); padding: 0 6px; }
     .alert { margin-bottom: 18px; padding: 12px 14px; border-radius: 12px; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 10px; border: 1px solid var(--andon-line); }
     .alert-success { background: #F0FDF4; border-color: #BBF7D0; color: #14532D; }
     .alert-warning { background: #FFFBEB; border-color: #FDE68A; color: #92400E; }
@@ -125,6 +127,7 @@
                 <div>
                     <strong id="known-name"></strong>
                     <span id="known-meta"></span>
+                    <span id="known-book" style="display:none"></span>
                 </div>
             </div>
 
@@ -182,6 +185,23 @@
                 <label for="nama">Nama Barang *</label>
                 <input id="nama" type="text" name="nama" value="{{ old('nama') }}" placeholder="Contoh: Kursi Kantor" required>
             </div>
+            <fieldset class="book-fieldset">
+                <legend>Detail Buku (isi hanya bila barang berupa buku)</legend>
+                <div class="field-grid">
+                    <div class="field">
+                        <label>ISBN</label>
+                        <input type="text" name="isbn" value="{{ old('isbn') }}" maxlength="30" placeholder="9786021234002">
+                    </div>
+                    <div class="field">
+                        <label>Jumlah Halaman</label>
+                        <input type="number" name="jumlah_halaman" value="{{ old('jumlah_halaman') }}" min="1" max="99999" placeholder="168">
+                    </div>
+                </div>
+                <div class="field">
+                    <label>Kategori Asli / Penulis</label>
+                    <input type="text" name="kategori_asli" value="{{ old('kategori_asli') }}" maxlength="100" placeholder="Manajemen, Teknologi Informasi...">
+                </div>
+            </fieldset>
             <div class="field">
                 <label for="gambar">Foto Barang</label>
                 <input id="gambar" type="file" name="gambar" accept="image/*">
@@ -209,6 +229,23 @@
                 <label for="manual-nama">Nama Barang *</label>
                 <input id="manual-nama" type="text" name="nama" placeholder="Contoh: Kursi Kantor" required>
             </div>
+            <fieldset class="book-fieldset">
+                <legend>Detail Buku (terisi otomatis bila barang berupa buku)</legend>
+                <div class="field-grid">
+                    <div class="field">
+                        <label for="book-isbn">ISBN</label>
+                        <input id="book-isbn" type="text" name="isbn" maxlength="30" placeholder="9786021234002">
+                    </div>
+                    <div class="field">
+                        <label for="book-halaman">Jumlah Halaman</label>
+                        <input id="book-halaman" type="number" name="jumlah_halaman" min="1" max="99999" placeholder="168">
+                    </div>
+                </div>
+                <div class="field">
+                    <label for="book-kategori">Kategori Asli / Penulis</label>
+                    <input id="book-kategori" type="text" name="kategori_asli" maxlength="100" placeholder="Manajemen, Teknologi Informasi...">
+                </div>
+            </fieldset>
             <div class="field">
                 <label for="manual-gambar">Foto Barang</label>
                 <input id="manual-gambar" type="file" name="gambar" accept="image/*">
@@ -236,12 +273,31 @@ const knownItem = document.getElementById('known-item');
 const knownImage = document.getElementById('known-image');
 const knownName = document.getElementById('known-name');
 const knownMeta = document.getElementById('known-meta');
+const knownBook = document.getElementById('known-book');
 const manualClient = document.getElementById('manual-client');
 let lookupTimer, cameraStream = null, stopScan = null;
 
+// Isi/kosongkan Detail Buku: hanya untuk barang kategori Buku, selain itu dikosongkan.
+function setBookDetail(b) {
+    document.getElementById('book-isbn').value = b?.isbn || '';
+    document.getElementById('book-halaman').value = b?.jumlah_halaman || '';
+    document.getElementById('book-kategori').value = b?.kategori_asli || '';
+    const parts = [b?.isbn ? 'ISBN ' + b.isbn : '', b?.jumlah_halaman ? b.jumlah_halaman + ' hlm' : '', b?.kategori_asli || ''].filter(Boolean);
+    knownBook.textContent = parts.join(' · ');
+    knownBook.style.display = parts.length ? 'block' : 'none';
+}
+
+async function lookupIsbn(isbn) {
+    try {
+        const res = await fetch(`{{ route('pencarian.input.isbn') }}?isbn=${encodeURIComponent(isbn)}`, { headers: { Accept: 'application/json' } });
+        const data = await res.json();
+        return data.found ? data : null;
+    } catch { return null; }
+}
+
 async function lookupCode() {
     const code = codeInput.value.trim();
-    if (!code) { knownItem.style.display='none'; manualClient.style.display='none'; scanStatus.textContent='Scanner siap. Setelah kode terbaca, data akan dicari otomatis.'; return; }
+    if (!code) { knownItem.style.display='none'; manualClient.style.display='none'; setBookDetail(null); scanStatus.textContent='Scanner siap. Setelah kode terbaca, data akan dicari otomatis.'; return; }
     scanStatus.textContent='Mencari data barang...';
     try {
         const response = await fetch(`{{ route('pencarian.input.lookup') }}?kode_barang=${encodeURIComponent(code)}`, { headers:{Accept:'application/json'} });
@@ -252,14 +308,30 @@ async function lookupCode() {
             knownMeta.textContent = `${result.barang.kategori || 'Tanpa kategori'} · Stok ${result.barang.stok} ${result.barang.satuan}`;
             knownImage.src = result.barang.gambar || 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="48" height="48"%3E%3Crect width="100%25" height="100%25" fill="%23F8FAFC"/%3E%3C/svg%3E';
             knownItem.style.display='flex'; manualClient.style.display='none';
+            setBookDetail(result.barang.is_buku ? result.barang : null);
             scanStatus.textContent='Barang dikenali. Tentukan rak dan jumlah masuk.';
         } else {
             knownItem.style.display='none'; manualClient.style.display='block';
+            setBookDetail(null);
             document.getElementById('manual-kategori').value=categorySelect.value;
             document.getElementById('manual-rak').value=rackSelect.value;
             document.getElementById('manual-kode').value=code;
             document.getElementById('manual-jumlah').value=quantityInput.value;
             scanStatus.textContent='Barcode belum dikenali. Lengkapi data barang baru di bawah.';
+
+            // Barcode ISBN → ambil metadata dari OpenLibrary; selain ISBN biarkan kosong.
+            const isbn = code.replace(/[^0-9Xx]/g, '');
+            if (/^(97[89]\d{10}|\d{9}[\dXx])$/.test(isbn)) {
+                scanStatus.textContent = 'Barcode ISBN terdeteksi — mengambil detail buku...';
+                const buku = await lookupIsbn(isbn);
+                if (codeInput.value.trim() !== code) return; // hasil basi: kode sudah berganti
+                if (buku) {
+                    setBookDetail({ isbn: buku.isbn, jumlah_halaman: buku.jumlah_halaman, kategori_asli: buku.penulis || buku.kategori });
+                    scanStatus.textContent = buku.judul ? `Buku: ${buku.judul}. Detail terisi otomatis.` : 'Detail buku terisi otomatis.';
+                } else {
+                    scanStatus.textContent = 'ISBN tidak ditemukan di OpenLibrary. Isi detail buku manual bila perlu.';
+                }
+            }
         }
     } catch { scanStatus.textContent='Gagal mencari data. Periksa koneksi.'; }
 }
