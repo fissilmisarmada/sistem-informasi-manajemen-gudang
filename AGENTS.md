@@ -22,8 +22,6 @@
 - Language: UI is Indonesian with English technical terms (SKU, barcode, rak, denah). Match existing voice.
 - Mobile is first-class: bottom-nav fixed (≤640px, `safe-area-inset-bottom`), inputs 48px / buttons 44px, tables flip to card-stack via `[data-label]`. Test at 380/560/640/980px breakpoints (see `.impeccable/design.json: breakpoints`).
 - `public/build` and `storage/framework/views` are ignored in Vite watch — `npm run build` regenerates `public/build`; don't edit it directly.
-- Pin `opencode` skill shortcuts: `\.opencode\skills\impeccable\scripts\impeccable.cmd <verb>` (Windows) — e.g. `impeccable context`, `impeccable detect --json`.
 
 ## References
-- Product truth: `PRODUCT.md` (users, principles, constraints).
 - Visual truth: `DESIGN.md` + `.impeccable/design.json`.
