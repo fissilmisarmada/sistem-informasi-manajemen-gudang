@@ -10,6 +10,8 @@ jobs:
   test-e2e:
     timeout-minutes: 15
     runs-on: ubuntu-latest
+    env:
+      APP_ENV: testing
     steps:
       - uses: actions/checkout@v4
 
