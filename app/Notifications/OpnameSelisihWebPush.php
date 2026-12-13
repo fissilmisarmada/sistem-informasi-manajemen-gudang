@@ -5,36 +5,32 @@ namespace App\Notifications;
 use App\Models\Barang;
 use App\Models\StockOpnameBarang;
 use App\Models\User;
-use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Notification;
-use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Notification as NotificationFacade;
 use NotificationChannels\WebPush\WebPushChannel;
 use NotificationChannels\WebPush\WebPushMessage;
 
-class OpnameSelisihWebPush extends Notification implements ShouldQueue
+class OpnameSelisihWebPush extends Notification
 {
-    use Queueable, SerializesModels;
-
     public function __construct(public Barang $barang, public StockOpnameBarang $opname) {}
 
     public function via(object $notifiable): array
     {
-        return [WebPushChannel::class, 'database'];
+        // database dulu; sinkron (tanpa queue) agar tak bergantung queue worker.
+        return ['database', WebPushChannel::class];
     }
 
     private function pesan(): array
     {
-        $b = $this->barang;
+        $b = $this->barang->loadMissing(['rak', 'kategori']);
         $rak = $b->rak;
         $lokasi = $rak ? " — Rak {$rak->kode_rak} ({$rak->nama_lokasi})" : '';
 
         return [
             'title' => "Selisih opname: {$b->nama}",
             'body' => "Tercatat {$this->opname->jumlah_tercatat}, fisik {$this->opname->jumlah_fisik} — selisih {$this->opname->selisih} · stok sistem {$b->stok} {$b->satuan}{$lokasi}",
-            'url' => route('stock-opname-barang.riwayat', $b->id),
+            // Relatif: klik tidak ikut APP_URL yang bisa berbeda origin dengan yang dibuka.
+            'url' => route('stock-opname-barang.riwayat', $b->id, false),
             // Kondisi barang & stok untuk pusat notifikasi in-app
             'status' => 'selisih',
             'label' => 'Selisih',
@@ -66,20 +62,15 @@ class OpnameSelisihWebPush extends Notification implements ShouldQueue
         return $this->pesan();
     }
 
-    /**
-     * Kirim ke admin. In-app selalu tersimpan; push hanya keluar bagi yang punya langganan.
-     * ponytail: dedup cache 24 jam per barang×user — longgarkan jika opname rangkap per barang wajib tiap selisih.
-     */
+    /** Kirim ke admin, sinkron; kegagalan push tidak menggagalkan opname tersimpan. */
     public static function kirim(Barang $barang, StockOpnameBarang $opname): void
     {
-        $penerima = User::where('role', 'admin')
-            ->get()
-            ->filter(fn (User $user) => Cache::add(
-                "webpush:opname-selisih:{$barang->id}:{$user->id}",
-                1,
-                now()->addDay(),
-            ));
+        $penerima = User::where('role', 'admin')->get();
 
-        NotificationFacade::send($penerima, new self($barang, $opname));
+        try {
+            NotificationFacade::send($penerima, new self($barang, $opname));
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 }

@@ -35,7 +35,9 @@ return [
     /**
      * The HTTP client options used to deliver push notifications.
      */
-    'client_options' => [],
+    // Pengiriman kini sinkron (tanpa queue) — batasi tunggu agar push yang lambat
+    // tidak menggantung request mutasi/opname.
+    'client_options' => ['timeout' => 5, 'connect_timeout' => 5],
 
     /**
      * The automatic padding in bytes used by Minishlink\WebPush.

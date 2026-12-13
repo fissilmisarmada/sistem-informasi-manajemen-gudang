@@ -96,7 +96,7 @@ class WebPushTest extends TestCase
         Notification::assertNotSentTo($admin, StokMenipisWebPush::class);
     }
 
-    public function test_notifikasi_stok_tidak_berulang_dalam_24_jam(): void
+    public function test_notifikasi_stok_terkirim_lagi_setelah_stok_pulih(): void
     {
         Notification::fake();
         $admin = $this->subscriber('admin');
@@ -107,9 +107,9 @@ class WebPushTest extends TestCase
         $this->actingAs($admin)->post(route('mutasi-barang.store'), [
             'barang_id' => $barang->id, 'jenis' => 'masuk', 'jumlah' => 4,
         ])->assertRedirect(); // 13
-        $this->actingAs($admin)->post(route('mutasi-barang.store'), $mutasi)->assertRedirect(); // 10 → menipis lagi, cooldown
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), $mutasi)->assertRedirect(); // 10 → menipis lagi
 
-        Notification::assertSentToTimes($admin, StokMenipisWebPush::class, 1);
+        Notification::assertSentToTimes($admin, StokMenipisWebPush::class, 2);
     }
 
     public function test_opname_selisih_notifikasi_admin_saja(): void
@@ -165,6 +165,9 @@ class WebPushTest extends TestCase
         $this->assertSame('pcs', $data['satuan']);
         $this->assertSame('Test', $data['kategori']);
         $this->assertSame($barang->kode_barang, $data['kode_barang']);
+        $this->assertSame($barang->id, $data['barang_id']);
+        // URL relatif: klik notifikasi tidak ikut APP_URL (penyebab halaman error saat diklik)
+        $this->assertSame('/barang/'.$barang->id, $data['url']);
     }
 
     public function test_stok_habis_diberi_label_habis(): void
@@ -231,7 +234,7 @@ class WebPushTest extends TestCase
 
         $this->assertNotNull($admin->notifications()->first()->read_at);
 
-        // notifikasi baru (barang lain agar tidak kena dedup 24 jam) lalu tandai semua
+        // notifikasi baru (barang lain) lalu tandai semua
         $lain = $this->buatBarang(stok: 3, stokMinimum: 1);
         $this->actingAs($admin)->post(route('mutasi-barang.store'), [
             'barang_id' => $lain->id, 'jenis' => 'keluar', 'jumlah' => 3,
@@ -252,6 +255,112 @@ class WebPushTest extends TestCase
         $this->actingAs($staff)->postJson(route('notifikasi.bacaSemua'))->assertForbidden();
     }
 
+    public function test_mutasi_masuk_melebihi_minimum_menghapus_alert_menipis(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $pimpinan = User::factory()->create(['role' => 'pimpinan']);
+        $barang = $this->buatBarang(stok: 12, stokMinimum: 10);
+
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'keluar', 'jumlah' => 3, // 12 → 9 menipis
+        ])->assertRedirect();
+        $this->assertSame(1, $admin->notifications()->count());
+        $this->assertSame(1, $pimpinan->notifications()->count());
+
+        // Masuk tapi masih ≤ minimum (9 → 10) — alert belum boleh hilang.
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'masuk', 'jumlah' => 1,
+        ])->assertRedirect();
+        $this->assertSame(1, $admin->notifications()->count());
+
+        // Masuk melebihi minimum (10 → 14) — alert menipis dihapus dari semua penerima.
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'masuk', 'jumlah' => 4,
+        ])->assertRedirect();
+        $this->assertSame(0, $admin->notifications()->count());
+        $this->assertSame(0, $pimpinan->notifications()->count());
+
+        $this->actingAs($admin)->getJson(route('notifikasi.index'))
+            ->assertOk()
+            ->assertJsonPath('belum_dibaca', 0)
+            ->assertJsonPath('items', []);
+    }
+
+    public function test_alert_menipis_basi_dibersihkan_saat_index_dibuka(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $barang = $this->buatBarang(stok: 12, stokMinimum: 10);
+
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'keluar', 'jumlah' => 3, // 9 menipis
+        ])->assertRedirect();
+        $this->assertSame(1, $admin->notifications()->count());
+
+        // Stok pulih di luar jalur mutasi (data lama sebelum resolusi otomatis).
+        $barang->increment('stok', 10); // 19 > minimum
+
+        $this->actingAs($admin)->getJson(route('notifikasi.index'))
+            ->assertOk()
+            ->assertJsonPath('belum_dibaca', 0)
+            ->assertJsonPath('items', []);
+        $this->assertSame(0, $admin->notifications()->count());
+    }
+
+    public function test_barang_baru_di_bawah_minimum_notifikasi(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $pimpinan = User::factory()->create(['role' => 'pimpinan']);
+        $kategori = Kategori::firstOrCreate(['kode_kategori' => 'TST'], ['nama' => 'Test']);
+
+        $this->actingAs($admin)->post(route('barang.store'), [
+            'kode_barang' => 'BRG-BARU-1',
+            'nama' => 'Barang Baru',
+            'kategori_id' => $kategori->id,
+            'satuan' => 'pcs',
+            'stok' => 5, // di bawah minimum default 10
+        ])->assertRedirect(route('barang.index'));
+
+        $this->assertSame(1, $admin->notifications()->count());
+        $this->assertSame(1, $pimpinan->notifications()->count());
+        $this->assertSame('menipis', $admin->notifications()->first()->data['status']);
+    }
+
+    public function test_edit_kategori_menyebabkan_menipis_notifikasi(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $frn = Kategori::firstOrCreate(['kode_kategori' => 'FRN'], ['nama' => 'Furnitur']);
+        $tst = Kategori::firstOrCreate(['kode_kategori' => 'TST'], ['nama' => 'Test']);
+        $barang = $this->buatBarang(stok: 8, stokMinimum: 0);
+        $barang->update(['kategori_id' => $frn->id]);
+
+        $this->actingAs($admin)->put(route('barang.update', $barang->id), [
+            'kode_barang' => $barang->kode_barang,
+            'nama' => $barang->nama,
+            'kategori_id' => $tst->id, // minimum berubah 0 → 10, stok 8 kini menipis
+            'satuan' => 'pcs',
+            'rak_id' => $barang->rak_id,
+        ])->assertRedirect(route('barang.show', $barang->id));
+
+        $this->assertSame(10, (int) $barang->refresh()->stok_minimum);
+        $this->assertSame(1, $admin->notifications()->count());
+    }
+
+    public function test_stok_habis_minimum_nol_notifikasi(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $barang = $this->buatBarang(stok: 3, stokMinimum: 0); // kategori FRN: minimum 0
+
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id,
+            'jenis' => 'keluar',
+            'jumlah' => 3, // 3 → 0 = habis, harus tetap dinotifikasi
+        ])->assertRedirect();
+
+        $data = $admin->notifications()->first()->data;
+        $this->assertSame('habis', $data['status']);
+        $this->assertSame(0, $data['stok_minimum']);
+    }
+
     public function test_lonceng_tampil_untuk_admin_dan_pimpinan_saja(): void
     {
         $admin = User::factory()->create(['role' => 'admin']);
@@ -261,5 +370,34 @@ class WebPushTest extends TestCase
         $this->actingAs($admin)->get(route('dashboard.admin'))->assertOk()->assertSee('notif-btn', false);
         $this->actingAs($pimpinan)->get(route('dashboard.pimpinan'))->assertOk()->assertSee('notif-btn', false);
         $this->actingAs($staff)->get(route('dashboard.staff'))->assertOk()->assertDontSee('notif-btn', false);
+    }
+
+    public function test_url_panel_notifikasi_relatif_agar_fetch_readall_bekerja(): void
+    {
+        // URL absolut (APP_URL) membuat fetch JS lintas origin gagal diam-diam di
+        // origin lain (127.0.0.1 vs localhost) → "tandai semua dibaca" terasa mati.
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($admin)->get(route('dashboard.admin'))
+            ->assertOk()
+            ->assertSee('data-baca-semua="/notifikasi/baca-semua"', false)
+            ->assertSee('data-url="/notifikasi"', false);
+    }
+
+    public function test_baca_semua_via_post_biasa_seperti_fetch_js(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $barang = $this->buatBarang(stok: 12, stokMinimum: 10);
+        $this->actingAs($admin)->post(route('mutasi-barang.store'), [
+            'barang_id' => $barang->id, 'jenis' => 'keluar', 'jumlah' => 3,
+        ])->assertRedirect();
+        $this->assertSame(1, $admin->unreadNotifications()->count());
+
+        // JS mengirim POST form-agnostic dengan header Accept JSON (bukan postJson).
+        $this->actingAs($admin)
+            ->post(route('notifikasi.bacaSemua'), [], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('belum_dibaca', 0);
+        $this->assertSame(0, $admin->unreadNotifications()->count());
     }
 }

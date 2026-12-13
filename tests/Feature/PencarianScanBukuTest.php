@@ -136,6 +136,30 @@ class PencarianScanBukuTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_proses_barcode_tak_dikenal_hanya_satu_form_manual(): void
+    {
+        // Regresi: form manual server-side + client-side tampil bersamaan setelah
+        // "Proses Barcode" lalu scan ulang → menu input manual terlihat double.
+        $atk = Kategori::create(['kode_kategori' => 'ATK', 'nama' => 'Alat Tulis Kantor']);
+        $rak = Rak::create(['kode_rak' => 'A1', 'nama_lokasi' => 'Ruang modul', 'kapasitas' => 10]);
+
+        $res = $this->actingAs($this->admin)->post(route('pencarian.input.proses'), [
+            'kategori_id' => $atk->id,
+            'rak_id' => $rak->id,
+            'kode_barang' => 'TAK-DIKENAL-1',
+            'jumlah' => 2,
+        ])->assertOk();
+
+        $html = $res->getContent();
+        $this->assertSame(1, substr_count($html, 'id="manual-client"'));
+        $this->assertSame(1, substr_count($html, 'Simpan Barang Baru'));
+        $this->assertSame(1, substr_count($html, 'Barcode Belum Dikenali'));
+        // Form tunggal itu langsung tampil & terisi dari submit server.
+        $res->assertSee('id="manual-kode"', false)
+            ->assertSee('value="TAK-DIKENAL-1"', false)
+            ->assertSee('style="display:block"', false);
+    }
+
     public function test_lookup_isbn_gagal_api_tetap_mengosongkan(): void
     {
         Http::fake(['openlibrary.org/*' => Http::response('down', 503)]);

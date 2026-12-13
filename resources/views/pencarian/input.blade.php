@@ -169,81 +169,39 @@
         </form>
     </div>
 
-    <!-- Form Manual Server Side -->
-    @isset($manualData)
-    <div class="card">
-        <h2>Barang Belum Dikenali</h2>
-        <p class="manual-note">Kode <strong>{{ $manualData['kode_barang'] }}</strong> belum ada di database. Lengkapi data berikut agar barang dibuat dan stok awalnya dicatat di rak yang dipilih.</p>
-        <form method="POST" action="{{ route('pencarian.input.manual') }}" enctype="multipart/form-data">
-            @csrf
-            <input type="hidden" name="kategori_id" value="{{ $manualData['kategori_id'] }}">
-            <input type="hidden" name="rak_id" value="{{ $manualData['rak_id'] }}">
-            <input type="hidden" name="kode_barang" value="{{ $manualData['kode_barang'] }}">
-            <input type="hidden" name="jumlah" value="{{ $manualData['jumlah'] }}">
-
-            <div class="field">
-                <label for="nama">Nama Barang *</label>
-                <input id="nama" type="text" name="nama" value="{{ old('nama') }}" placeholder="Contoh: Kursi Kantor" required>
-            </div>
-            <fieldset class="book-fieldset">
-                <legend>Detail Buku (isi hanya bila barang berupa buku)</legend>
-                <div class="field-grid">
-                    <div class="field">
-                        <label>ISBN</label>
-                        <input type="text" name="isbn" value="{{ old('isbn') }}" maxlength="30" placeholder="9786021234002">
-                    </div>
-                    <div class="field">
-                        <label>Jumlah Halaman</label>
-                        <input type="number" name="jumlah_halaman" value="{{ old('jumlah_halaman') }}" min="1" max="99999" placeholder="168">
-                    </div>
-                </div>
-                <div class="field">
-                    <label>Kategori Asli / Penulis</label>
-                    <input type="text" name="kategori_asli" value="{{ old('kategori_asli') }}" maxlength="100" placeholder="Manajemen, Teknologi Informasi...">
-                </div>
-            </fieldset>
-            <div class="field">
-                <label for="gambar">Foto Barang</label>
-                <input id="gambar" type="file" name="gambar" accept="image/*">
-                <p class="scan-help">Opsional, maksimal 2MB.</p>
-            </div>
-            <div class="actions">
-                <button class="btn btn--primary" type="submit">Simpan Barang Baru</button>
-            </div>
-        </form>
-    </div>
-    @endisset
-
-    <!-- Form Manual Client Side (AJAX) -->
-    <div class="card manual-client" id="manual-client">
+    <!-- Form Manual: SATU-SATUNYA form manual. Sebelumnya ada form server-side terpisah
+         yang tampil setelah "Proses Barcode" disubmit; scan ulang barcode tak dikenal
+         lalu menampilkan form client di atasnya → terlihat double. Kini hasil submit
+         server ($manualData) cukup mengisi & menampilkan form yang sama ini. -->
+    <div class="card manual-client" id="manual-client" @isset($manualData) style="display:block" @endisset>
         <h2>Barcode Belum Dikenali</h2>
-        <p class="manual-note">Kode ini belum ada di database. Lengkapi nama dan foto barang untuk membuat data baru.</p>
+        <p class="manual-note">Kode @isset($manualData)<strong>{{ $manualData['kode_barang'] }}</strong>@endisset ini belum ada di database. Lengkapi data berikut agar barang dibuat dan stok awalnya dicatat di rak yang dipilih.</p>
         <form method="POST" action="{{ route('pencarian.input.manual') }}" enctype="multipart/form-data">
             @csrf
-            <input type="hidden" name="kategori_id" id="manual-kategori">
-            <input type="hidden" name="rak_id" id="manual-rak">
-            <input type="hidden" name="kode_barang" id="manual-kode">
-            <input type="hidden" name="jumlah" id="manual-jumlah">
+            <input type="hidden" name="kategori_id" id="manual-kategori" value="{{ old('kategori_id', $manualData['kategori_id'] ?? '') }}">
+            <input type="hidden" name="rak_id" id="manual-rak" value="{{ old('rak_id', $manualData['rak_id'] ?? '') }}">
+            <input type="hidden" name="kode_barang" id="manual-kode" value="{{ old('kode_barang', $manualData['kode_barang'] ?? '') }}">
+            <input type="hidden" name="jumlah" id="manual-jumlah" value="{{ old('jumlah', $manualData['jumlah'] ?? '') }}">
 
             <div class="field">
                 <label for="manual-nama">Nama Barang *</label>
-                <input id="manual-nama" type="text" name="nama" placeholder="Contoh: Kursi Kantor" required>
+                <input id="manual-nama" type="text" name="nama" value="{{ old('nama') }}" placeholder="Contoh: Kursi Kantor" required>
             </div>
             <fieldset class="book-fieldset">
                 <legend>Detail Buku (terisi otomatis bila barang berupa buku)</legend>
                 <div class="field-grid">
                     <div class="field">
                         <label for="book-isbn">ISBN</label>
-                        <input id="book-isbn" type="text" name="isbn" maxlength="30" placeholder="9786021234002">
+                        <input id="book-isbn" type="text" name="isbn" value="{{ old('isbn') }}" maxlength="30" placeholder="9786021234002">
                     </div>
                     <div class="field">
                         <label for="book-halaman">Jumlah Halaman</label>
-                        <input id="book-halaman" type="number" name="jumlah_halaman" min="1" max="99999" placeholder="168">
+                        <input id="book-halaman" type="number" name="jumlah_halaman" value="{{ old('jumlah_halaman') }}" min="1" max="99999" placeholder="168">
                     </div>
                 </div>
                 <div class="field">
                     <label for="book-kategori">Kategori Asli / Penulis</label>
-                    <input id="book-kategori" type="text" name="kategori_asli" maxlength="100" placeholder="Manajemen, Teknologi Informasi...">
+                    <input id="book-kategori" type="text" name="kategori_asli" value="{{ old('kategori_asli') }}" maxlength="100" placeholder="Manajemen, Teknologi Informasi...">
                 </div>
             </fieldset>
             <div class="field">

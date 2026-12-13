@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Notifications\StokMenipisWebPush;
 use Illuminate\Http\Request;
 
 class NotifikasiController extends Controller
@@ -39,6 +40,9 @@ class NotifikasiController extends Controller
     {
         $user = $request->user();
 
+        // Alert menipis/habis yang barangnya sudah pulih tidak boleh tampil lagi.
+        StokMenipisWebPush::bersihkanKedaluarsa($user);
+
         return response()->json([
             'belum_dibaca' => $user->unreadNotifications()->count(),
             'items' => $user->notifications()->latest()->limit(15)->get()->map(fn ($n) => [
@@ -56,6 +60,8 @@ class NotifikasiController extends Controller
                 'stok' => $n->data['stok'] ?? null,
                 'stok_minimum' => $n->data['stok_minimum'] ?? null,
                 'satuan' => $n->data['satuan'] ?? null,
+                'rak' => $n->data['rak'] ?? null,
+                'selisih' => $n->data['selisih'] ?? null,
             ]),
         ]);
     }

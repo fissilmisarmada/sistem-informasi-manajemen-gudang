@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Barang;
 use App\Models\Kategori;
 use App\Models\Rak;
+use App\Notifications\StokMenipisWebPush;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -86,7 +87,13 @@ class BarangController extends Controller
             $data['gambar'] = $request->file('gambar')->store('barang', 'public');
         }
 
-        Barang::create($data);
+        $barangBaru = Barang::create($data);
+
+        // Barang baru yang stok awalnya sudah di bawah minimum ikut dinotifikasi
+        // (sebelumnya hanya mutasi yang memicu notifikasi).
+        if ($barangBaru->isStokMenipis()) {
+            StokMenipisWebPush::kirim($barangBaru);
+        }
 
         return redirect()->route('barang.index')->with('success', 'Barang berhasil ditambahkan.');
     }
@@ -141,7 +148,18 @@ class BarangController extends Controller
             $data['gambar'] = $request->file('gambar')->store('barang', 'public');
         }
 
+        // Edit (mis. ganti kategori → stok_minimum berubah) bisa membuat stok
+        // menyeberang ke menipis tanpa mutasi — notifikasi hanya saat menyeberang.
+        $sudahMenipis = $barang->isStokMenipis();
         $barang->update($data);
+        $barang->refresh();
+
+        if (! $sudahMenipis && $barang->isStokMenipis()) {
+            StokMenipisWebPush::kirim($barang);
+        } elseif ($sudahMenipis && ! $barang->isStokMenipis()) {
+            // Edit kategori bisa memulihkan status (mis. minimum 10 → 0) — alert lama dihapus.
+            StokMenipisWebPush::selesaikan($barang);
+        }
 
         return redirect()->route('barang.show', $barang)->with('success', 'Barang berhasil diperbarui.');
     }

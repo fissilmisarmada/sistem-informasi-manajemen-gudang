@@ -45,7 +45,7 @@
                 </div>
                 <div class="site-header__actions">
                     @if(in_array(auth()->user()->role, ['admin', 'pimpinan'], true))
-                        <div class="notif" id="notif" data-url="{{ route('notifikasi.index') }}" data-baca-semua="{{ route('notifikasi.bacaSemua') }}">
+                        <div class="notif" id="notif" data-url="{{ route('notifikasi.index', [], false) }}" data-baca-semua="{{ route('notifikasi.bacaSemua', [], false) }}">
                             <button type="button" class="notif__btn" id="notif-btn" aria-expanded="false" aria-haspopup="true" aria-controls="notif-panel" aria-label="Notifikasi">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg>
                                 <span class="notif__badge" id="notif-badge" hidden></span>

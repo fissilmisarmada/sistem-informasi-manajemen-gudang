@@ -10,8 +10,10 @@ class Barang extends Model
     use HasFactory;
 
     protected $table = 'barang';
+
     // ponytail: kolom stok_minimum dipertahankan (no drop) agar histori valid; jika butuh per-kategori beda → pindah ke kategori.stok_minimum
     public const STOK_MINIMUM_DEFAULT = 10;
+
     public const STOK_MINIMUM_FURNITURE = 0;
 
     protected $casts = [
@@ -55,11 +57,14 @@ class Barang extends Model
 
     public function isStokMenipis(): bool
     {
-        return $this->stok <= $this->stok_minimum && $this->stok_minimum > 0;
+        // Stok 0 selalu dianggap menipis/habis, termasuk kategori ber-minimum 0 (FRN);
+        // sebelumnya syarat stok_minimum > 0 membuat stok habis tak pernah terdeteksi.
+        return (int) $this->stok <= 0
+            || ($this->stok_minimum > 0 && $this->stok <= $this->stok_minimum);
     }
 
     public function scopeStokMenipis($query)
     {
-        return $query->whereRaw('stok <= stok_minimum AND stok_minimum > 0');
+        return $query->whereRaw('stok <= 0 OR (stok_minimum > 0 AND stok <= stok_minimum)');
     }
 }

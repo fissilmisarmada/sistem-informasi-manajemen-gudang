@@ -65,7 +65,7 @@ function initNotifikasiWebPush() {
     const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
-    const labels = { loading: 'Menyiapkan notifikasi…', off: 'Aktifkan notifikasi stok', on: 'Matikan notifikasi stok', blocked: 'Notifikasi diblokir browser' };
+    const labels = { loading: 'Menyiapkan notifikasi…', off: 'Aktifkan notifikasi stok', on: 'Matikan notifikasi stok', blocked: 'Notifikasi diblokir browser', error: 'Notifikasi gagal — coba lagi' };
     const setState = (state) => {
         btn.dataset.state = state;
         btn.textContent = labels[state] || labels.off;
@@ -88,15 +88,29 @@ function initNotifikasiWebPush() {
         body: JSON.stringify(body),
     });
 
+    const syncToServer = async (sub) => {
+        const json = sub.toJSON();
+        const res = await post('/notifikasi/subscribe', 'POST', { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } });
+        if (!res.ok) throw new Error(`subscribe ditolak server: ${res.status}`);
+    };
+
     const refresh = async () => {
         if (Notification.permission === 'denied') return setState('blocked');
         try {
             const reg = await navigator.serviceWorker.ready;
-            setState((await reg.pushManager.getSubscription()) ? 'on' : 'off');
-        } catch (e) { setState('off'); }
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+                // Langganan lokal bisa hilang dari DB (DB direset / migrasi) walau tombol
+                // terlihat "on" — daftarkan ulang tiap load agar push benar-benar terkirim.
+                try { await syncToServer(sub); } catch (e) { console.error('[notifikasi] sync langganan gagal', e); }
+                setState('on');
+            } else {
+                setState('off');
+            }
+        } catch (e) { console.error('[notifikasi] cek langganan gagal', e); setState('off'); }
     };
 
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js').catch((e) => console.error('[notifikasi] service worker gagal terdaftar', e));
 
     btn.addEventListener('click', async () => {
         setState('loading');
@@ -107,14 +121,21 @@ function initNotifikasiWebPush() {
             const sub = await reg.pushManager.getSubscription();
             if (sub) {
                 const res = await post('/notifikasi/unsubscribe', 'DELETE', { endpoint: sub.endpoint });
-                if (res.ok) await sub.unsubscribe();
+                if (!res.ok) throw new Error(`unsubscribe ditolak server: ${res.status}`);
+                await sub.unsubscribe();
             } else {
                 const newSub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8(vapidKey) });
-                const json = newSub.toJSON();
-                const res = await post('/notifikasi/subscribe', 'POST', { endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } });
-                if (!res.ok) await newSub.unsubscribe(); // server menolak → jangan biarkan langganan lokal menggantung
+                try {
+                    await syncToServer(newSub);
+                } catch (e) {
+                    await newSub.unsubscribe(); // server menolak → jangan biarkan langganan lokal menggantung
+                    throw e;
+                }
             }
-        } catch (e) { /* izin dibatalkan / jaringan gagal — label terakhir tetap mencerminkan kondisi */ }
+        } catch (e) {
+            console.error('[notifikasi] aktif/nonaktifkan push gagal', e);
+            return setState('error');
+        }
         refresh();
     });
 
@@ -136,11 +157,23 @@ function initNotifikasiInApp() {
     const base = root.dataset.url;
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
-    const post = (url) => fetch(url, { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
+    // URL dari server bisa absolut (APP_URL beda host dari yang dibuka, mis.
+    // localhost vs 127.0.0.1) → fetch lintas origin gagal. Selalu pakai path relatif.
+    const rel = (u) => {
+        try {
+            const x = new URL(u, location.href);
+            return x.pathname + x.search + x.hash;
+        } catch (e) { return u || ''; }
+    };
+
+    const post = (url) => fetch(rel(url), { method: 'POST', headers: { 'X-CSRF-TOKEN': csrf, 'Accept': 'application/json' } });
 
     const render = (data) => {
         badge.hidden = !data.belum_dibaca;
         badge.textContent = data.belum_dibaca > 9 ? '9+' : String(data.belum_dibaca);
+        // Tombol read-all SENGAJA selalu aktif (tidak pernah disabled/abu-abu):
+        // mengunci tampilannya ke hitungan belum_dibaca membuat tombol terasa mati
+        // total saat respons kosong/ter-cache. Klik saat 0 cukup no-op di server.
         list.replaceChildren();
         for (const it of data.items) {
             const li = document.createElement('li');
@@ -166,7 +199,7 @@ function initNotifikasiInApp() {
             waktu.className = 'notif__waktu';
             waktu.textContent = it.waktu;
             item.append(row, isi);
-            const metaParts = [it.kategori, it.kode_barang].filter(Boolean);
+            const metaParts = [it.kategori, it.kode_barang, it.rak].filter(Boolean);
             if (metaParts.length) {
                 const meta = document.createElement('span');
                 meta.className = 'notif__meta';
@@ -176,7 +209,13 @@ function initNotifikasiInApp() {
             item.append(waktu);
             item.addEventListener('click', async () => {
                 await post(`${base}/${encodeURIComponent(it.id)}/baca`).catch(() => {});
-                if (it.url) location.href = it.url; else load();
+                if (it.url) {
+                    // URL lama absolut (APP_URL bisa beda origin) → ambil path saja.
+                    try {
+                        const u = new URL(it.url, location.href);
+                        location.href = u.origin === location.origin ? u.href : u.pathname + u.search + u.hash;
+                    } catch (e) { location.href = it.url; }
+                } else load();
             });
             li.append(item);
             list.append(li);
@@ -184,10 +223,10 @@ function initNotifikasiInApp() {
         empty.hidden = data.items.length > 0;
     };
 
-    const load = () => fetch(base, { headers: { 'Accept': 'application/json' } })
+    const load = () => fetch(rel(base), { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
         .then((r) => r.ok ? r.json() : null)
-        .then((d) => d && render(d))
-        .catch(() => {});
+        .then((d) => { if (d) render(d); return d; })
+        .catch((e) => { console.error('[notifikasi] muat daftar gagal', e); return null; });
 
     const close = () => { btn.setAttribute('aria-expanded', 'false'); panel.hidden = true; };
     btn.addEventListener('click', (e) => {
@@ -198,12 +237,33 @@ function initNotifikasiInApp() {
     document.addEventListener('click', (e) => { if (!root.contains(e.target)) close(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 
-    readall.addEventListener('click', async () => {
-        await post(root.dataset.bacaSemua).catch(() => {});
-        load();
+    // Flag internal, BUKAN atribut disabled: tombol tidak pernah tampil abu-abu
+    // dan tidak bisa terkunci permanen oleh respons kosong/gagal.
+    let readallDiproses = false;
+    readall.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (readallDiproses) return;
+        readallDiproses = true;
+        try {
+            const res = await post(root.dataset.bacaSemua);
+            if (!res.ok) throw new Error(`tandai semua dibaca gagal: ${res.status}`);
+            // Respons langsung dipakai untuk feedback instan; load() menyelaraskan penuh.
+            const data = await res.json().catch(() => null);
+            if (data && typeof data.belum_dibaca !== 'undefined') {
+                badge.hidden = !data.belum_dibaca;
+                badge.textContent = data.belum_dibaca > 9 ? '9+' : String(data.belum_dibaca);
+                list.querySelectorAll('.notif__item--baru').forEach((el) => el.classList.remove('notif__item--baru'));
+            }
+        } catch (err) {
+            console.error('[notifikasi] tandai semua dibaca gagal', err);
+        }
+        try { await load(); } finally { readallDiproses = false; }
     });
 
     load();
+    // Badge/list tidak menunggu reload halaman lagi.
+    setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60000);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') load(); });
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initNotifikasiInApp);
 else initNotifikasiInApp();

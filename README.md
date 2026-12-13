@@ -17,7 +17,7 @@ Berbeda dari inventaris generik, sistem ini memetakan setiap barang ke **lokasi 
 - **Mutasi barang**: catat barang masuk dan keluar. Barang keluar ditolak jika stok tidak mencukupi.
 - **Stock opname**: bandingkan jumlah tercatat dengan jumlah fisik per barang, lengkap dengan riwayatnya. Opname hanya mencatat selisih (tercatat dikurangi fisik) dan tidak mengubah stok barang secara otomatis; koreksi stok dilakukan lewat mutasi.
 - **Peringatan stok menipis**: barang dengan stok di bawah atau sama dengan stok minimum ditampilkan di dashboard dan halaman khusus.
-- **Notifikasi push ke HP (Web Push)**: admin dan pimpinan yang mengaktifkannya dari menu profil akan menerima notifikasi begitu stok menyeberang ke kondisi menipis (nama barang, sisa stok vs minimum, lokasi rak), dan admin menerima notifikasi saat stock opname menghasilkan selisih. Pengiriman lewat antrian (`queue`), jadi tidak memperlambat penyimpanan mutasi/opname.
+- **Notifikasi push ke HP (Web Push)**: admin dan pimpinan yang mengaktifkannya dari menu profil akan menerima notifikasi begitu stok menyeberang ke kondisi menipis (nama barang, sisa stok vs minimum, lokasi rak), dan admin menerima notifikasi saat stock opname menghasilkan selisih. Pengiriman sinkron langsung saat pemicu terjadi (timeout push dibatasi 5 detik di `config/webpush.php`), jadi tidak bergantung queue worker yang jalan.
 - **Pusat notifikasi in-app (lonceng)**: admin dan pimpinan melihat daftar notifikasi terbaru di header, lengkap dengan chip keadaan barang (Habis / Menipis / Selisih), jumlah stok vs minimum, kategori, kode barang, dan waktu; bisa ditandai dibaca satu per satu atau sekaligus. Payload-nya sama dengan push, jadi isi keduanya tidak pernah berbeda.
 - **Laporan**: ringkasan stok dan aktivitas terbaru, ekspor data barang ke Excel (`.xlsx`, dua sheet) atau CSV, dan impor barang baru dari Excel maupun CSV.
 - **Manajemen user** (khusus Admin): tambah dan hapus user beserta rolenya.
@@ -55,7 +55,7 @@ Pembatasan akses dilakukan lewat middleware `role:*` (`app/Http/Middleware/Check
 - **Scanner barcode**: `BarcodeDetector` bawaan browser, dengan fallback `html5-qrcode` (dimuat dari CDN)
 - **Metadata buku**: OpenLibrary Search API (`openlibrary.org/search.json`) untuk ISBN, jumlah halaman, dan penulis — tanpa API key, hasil di-cache 1 hari
 - **Input suara**: Whisper via Groq (`whisper-large-v3`, prioritas) atau OpenAI (`whisper-1`) di `POST /voice/transcribe` (`VoiceController`)
-- **Notifikasi push**: Web Push standar (VAPID) lewat `laravel-notification-channels/webpush` + service worker `public/sw.js` — tanpa Firebase, tanpa app native. Pengiriman & dedup memakai queue/cache driver `database`
+- **Notifikasi push**: Web Push standar (VAPID) lewat `laravel-notification-channels/webpush` + service worker `public/sw.js` — tanpa Firebase, tanpa app native. Pengiriman sinkron (tanpa queue); URL di payload relatif agar klik notifikasi selalu ke origin yang sedang dibuka
 - **Testing**: PHPUnit dan Playwright (E2E)
 
 ## Struktur Data
@@ -259,10 +259,10 @@ Notifikasi dikirim langsung dari server ke browser (Web Push standar + VAPID). T
 
 | Pemicu | Penerima | Isi |
 | --- | --- | --- |
-| Stok menyeberang ke kondisi menipis (stok ≤ stok minimum) akibat mutasi | Admin & Pimpinan | Nama barang, sisa stok vs minimum, lokasi rak. Judul menjadi **"Stok habis"** kalau stoknya 0 |
+| Stok menyeberang ke kondisi menipis (stok ≤ stok minimum, atau stok 0) akibat mutasi, tambah barang baru, atau edit barang (mis. ganti kategori mengubah stok minimum) | Admin & Pimpinan | Nama barang, sisa stok vs minimum, lokasi rak. Judul menjadi **"Stok habis"** kalau stoknya 0 |
 | Stock opname menghasilkan selisih ≠ 0 | Admin | Tercatat, fisik, besar selisih, stok sistem saat itu, dan lokasi rak |
 
-Notifikasi hanya dikirim saat statusnya **berubah** (transisi), bukan setiap mutasi, dan dibatasi satu kali per barang per penerima dalam 24 jam supaya tidak spam.
+Notifikasi hanya dikirim saat statusnya **berubah** (transisi), bukan setiap mutasi. Kalau stok pulih lalu menipis lagi, notifikasi terkirim lagi sebagai kejadian baru. Sebaliknya, saat stok pulih melebihi minimum (mutasi masuk melewati minimum, atau edit kategori mengubah minimum), alert menipis/habis barang itu **dihapus** dari pusat notifikasi semua penerima — daftar notifikasi juga membersihkan alert basi seperti itu saat dibuka.
 
 ### Pusat notifikasi in-app
 
@@ -289,7 +289,7 @@ Selain push, setiap notifikasi juga tersimpan di tabel `notifications` (channel 
 **Catatan penting:**
 
 - Tombol menampilkan **"Notifikasi diblokir browser"** kalau izin pernah ditolak — perbaikannya lewat setelan situs di browser (bukan dari aplikasi).
-- Queue worker harus jalan (`composer dev` sudah menjalankannya di lokal; di server jalankan `php artisan queue:work`) — tanpa itu notifikasi push **dan** baris in-app hanya menumpuk di tabel `jobs` dan tidak pernah muncul.
+- Pengiriman notifikasi sinkron (bukan lewat queue), jadi tetap terkirim walau queue worker mati; tombol akan menampilkan **"Notifikasi gagal — coba lagi"** bila subscribe/unsubscribe ke server gagal.
 - Langganan browser yang sudah tidak valid (browser di-uninstall, izin dicabut) otomatis dibersihkan oleh paket webpush saat pengiriman gagal.
 
 ## Testing
@@ -305,9 +305,9 @@ npm run test:e2e
 
 Skenario E2E ada di folder `tests-e2e/`. Workflow CI (`.github/workflows/e2e.yml`) menjalankannya otomatis pada push dan pull request ke `main`/`master`.
 
-Total suite PHPUnit saat ini **69 test / 357 assertion**, di antaranya:
+Total suite PHPUnit saat ini **77 test / 403 assertion**, di antaranya:
 
-- `tests/Feature/WebPushTest.php` — 13 skenario: simpan/cabut langganan, staff ditolak 403, notifikasi saat stok menyeberang menipis, dedup 24 jam, notifikasi selisih opname hanya ke admin, baris in-app tetap tersimpan tanpa langganan push, label "Habis" saat stok 0, dan payload keadaan barang/stok.
+- `tests/Feature/WebPushTest.php` — 20 skenario: simpan/cabut langganan, staff ditolak 403, notifikasi saat stok menyeberang menipis (mutasi, tambah barang baru, edit kategori), terkirim lagi setelah stok pulih, notifikasi selisih opname hanya ke admin, baris in-app tetap tersimpan tanpa langganan push, label "Habis" saat stok 0 (termasuk minimum 0), URL payload relatif, dan payload keadaan barang/stok.
 - `tests/Feature/PencarianScanBukuTest.php` — 6 skenario: detail buku terisi untuk `BKU`, dikosongkan untuk non-buku, penyimpanan detail hanya untuk buku, serta lookup OpenLibrary (sukses, bukan ISBN, dan API gagal).
 - `tests/Feature/LupaPasswordTest.php` — 5 skenario: email terdaftar menerima tautan, email asing tidak mengirim apa pun, throttle kirim ulang, reset dengan token valid lalu login, dan token palsu ditolak.
 - `tests/Feature/TambahBarangStaffTest.php` — 3 skenario: tombol tambah barang untuk admin/staff, tidak untuk pimpinan, dan staff bisa menyimpan barang baru.

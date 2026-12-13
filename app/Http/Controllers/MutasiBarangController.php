@@ -63,10 +63,13 @@ class MutasiBarangController extends Controller
             );
         });
 
-        // Notifikasi web push saat stok menyeberang ke kondisi menipis (transisi, bukan tiap mutasi)
+        // Notifikasi web push saat stok menyeberang ke kondisi menipis (transisi, bukan tiap mutasi).
+        // Sebaliknya, crossing pulih (masuk melebihi minimum) menghapus alert menipis lama.
         $barang->refresh();
         if (! $menipisSebelum && $barang->isStokMenipis()) {
             StokMenipisWebPush::kirim($barang);
+        } elseif ($menipisSebelum && ! $barang->isStokMenipis()) {
+            StokMenipisWebPush::selesaikan($barang);
         }
 
         // REDIRECT BERDASARKAN BARANG_ID (SIMPLIFY)
